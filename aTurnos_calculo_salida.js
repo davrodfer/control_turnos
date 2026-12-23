@@ -12,10 +12,27 @@
  *  - Viernes: pones entrada/salida de los días previos y el último día se calcula.
  *  - Flexible: cada día pendiente es Fijo (tus horas), Jornada (jornada normal) o Reparte (absorbe excedente/déficit).
  * Se guarda en localStorage: configuración ("atc-config") y plan por día de la semana ("atc-plan").
- * Solo lee la página; no envía nada ni modifica fichajes.
+ * Solo lee la página y consulta el número de versión publicado; no envía nada ni modifica fichajes.
+ * Instalación y actualizaciones: https://davrodfer.github.io/control_turnos/instalar_marcador.html
  */
 (function () {
   'use strict';
+
+  // ---------- versión ----------
+  // Al publicar una versión nueva, incrementa este número y el del fichero "version" del repositorio.
+  const VERSION = 73;
+  const BASE = 'https://davrodfer.github.io/control_turnos/';
+  const URL_VERSION = BASE + 'version';
+  const URL_INSTALAR = BASE + 'instalar_marcador.html';
+  // se consulta una vez por carga de página; si falla (red, proxy, CSP) no se muestra nada
+  const versionPublicada = (() => {
+    try {
+      return fetch(URL_VERSION + '?t=' + Date.now(), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+        .then(r => (r.ok ? r.text() : null))
+        .then(t => { const v = parseInt(String(t).trim(), 10); return Number.isFinite(v) ? v : null; })
+        .catch(() => null);
+    } catch (e) { return Promise.resolve(null); }
+  })();
 
   // ---------- almacenamiento ----------
   const STORE = 'atc-config', PSTORE = 'atc-plan';
@@ -170,8 +187,10 @@
 #atc-panel .btn1,#atc-panel .btn2{border:1px solid #bbb;border-radius:4px;padding:.15em .6em;cursor:pointer;font:inherit}
 #atc-panel .btn1{background:#003;color:#fff;border-color:#003}#atc-panel .btn2{background:#fff}
 #atc-panel h4{margin:.6em 0 .2em;font-size:1em}
+#atc-panel header a#atc-upd{background:#e65100;color:#fff;font-size:.8em;font-weight:700;padding:.1em .5em;border-radius:1em;animation:atcpulse 1.5s ease-in-out 3}
+@keyframes atcpulse{50%{transform:scale(1.15)}}
 </style>
-<header><span>⏱ Salida ${UL} ${ultimo.iso.slice(8)}/${ultimo.iso.slice(5, 7)}</span><span><a href="https://buymeacoffee.com/davidrf" target="_blank" rel="noopener noreferrer" title="Invítame a un café">☕</a><button id="atc-g" title="Configuración">⚙</button><button id="atc-x" title="Cerrar">✕</button></span></header>
+<header><span>⏱ Salida ${UL} ${ultimo.iso.slice(8)}/${ultimo.iso.slice(5, 7)}</span><span><a id="atc-upd" href="${URL_INSTALAR}" target="_blank" rel="noopener noreferrer" style="display:none"></a><a href="https://buymeacoffee.com/davidrf" target="_blank" rel="noopener noreferrer" title="Invítame a un café">☕</a><button id="atc-g" title="Configuración">⚙</button><button id="atc-x" title="Cerrar">✕</button></span></header>
 <div class="b cfg" id="atc-cfg" style="display:none">
   <div class="row"><span>Modo de planificación</span><select id="atc-mo">
     <option value="viernes">Viernes (el último día se calcula)</option>
@@ -184,6 +203,7 @@
   <div class="row"><span>Tamaño de letra (px)</span><input type="number" id="atc-fs" min="10" max="24" step="1" value="${CFG.font}"></div>
   <div class="row"><span class="muted" id="atc-cfgmsg">Se guarda en este navegador.</span><span><button id="atc-reset" class="btn2">Restablecer</button> <button id="atc-save" class="btn1">Guardar</button></span></div>
   <div class="row"><span class="muted">Plan de entradas/salidas guardado por día de la semana</span><button id="atc-delplan" class="btn2">Borrar plan</button></div>
+  <div class="row"><span class="muted">Versión ${VERSION} · <a href="${URL_INSTALAR}" target="_blank" rel="noopener noreferrer">página de instalación</a></span><span class="muted" id="atc-verinfo"></span></div>
 </div>
 <div class="b">
   <table id="atc-t"></table>
@@ -208,6 +228,17 @@
     document.body.appendChild(P);
     const $ = id => P.querySelector('#' + id);
     $('atc-x').onclick = () => P.remove();
+    versionPublicada.then(v => {
+      if (!document.body.contains(P)) return;
+      const info = $('atc-verinfo');
+      if (v === null) { info.textContent = 'no se pudo comprobar actualizaciones'; return; }
+      if (v === VERSION) { info.textContent = 'al día ✓'; return; }
+      const a = $('atc-upd');
+      a.textContent = '⬆ v' + v;
+      a.title = `Hay una versión nueva (${v}); tienes la ${VERSION}. Pulsa para abrir la página de instalación y vuelve a arrastrar el marcador.`;
+      a.style.display = 'inline-block';
+      info.innerHTML = `<b style="color:#e65100">nueva versión ${v} disponible</b>`;
+    });
     $('atc-mo').value = CFG.modo;
 
     // arrastrar
