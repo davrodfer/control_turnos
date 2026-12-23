@@ -4,7 +4,9 @@
  *
  * Reglas (configurables con ⚙):
  *  - Jornada diaria = horas semanales / 5 (por defecto 40 h -> 8 h/día).
- *  - Objetivo semanal = jornada diaria × días con turno planificado (festivos/vacaciones no tienen turno).
+ *  - Objetivo semanal = jornada diaria × días laborables. No laborables: sin turno planificado (festivo),
+ *    vacaciones (barra planned_holidays) o ausencia planificada que cubre todo el turno (barra negra
+ *    time-absenteeism: asuntos propios, días adicionales…). Una ausencia parcial se suma como tiempo computado.
  *  - Cada día cuenta como máximo 9 h y solo dentro de la franja flexible (por defecto 07:30–20:30).
  *  - Cada día hay que cubrir el tramo obligatorio (por defecto el del turno, 09:15–14:30).
  *  - Sin pausa descontada.
@@ -20,7 +22,7 @@
 
   // ---------- versión ----------
   // Al publicar una versión nueva, incrementa este número y el del fichero "version" del repositorio.
-  const VERSION = 73;
+  const VERSION = 74;
   const BASE = 'https://davrodfer.github.io/control_turnos/';
   const URL_VERSION = BASE + 'version';
   const URL_INSTALAR = BASE + 'instalar_marcador.html';
@@ -98,13 +100,26 @@
     const dias = rows.map(tr => {
       const iso = tr.id.replace('row-', '');
       const dow = new Date(iso + 'T12:00:00').getDay();
+      const intervalo = t => { const m = /(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/.exec(t); return m ? [parseHora(m[1]), parseHora(m[2])] : null; };
       const planned = tr.querySelector('.progress-bar.planned');
-      const ausencia = tr.querySelector('.progress-bar.holidays, .progress-bar.leave_holidays, .progress-bar.absenteeism, .progress-bar.leave');
-      if (planned && turnoIni === null) {
-        const m = /(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/.exec(tip(planned));
-        if (m) { turnoIni = parseHora(m[1]); turnoFin = parseHora(m[2]); }
-      }
-      const laborable = !!planned && !ausencia;
+      const vacaciones = tr.querySelector('.progress-bar.planned_holidays, .progress-bar.holidays, .progress-bar.leave_holidays');
+      const turno = planned ? intervalo(tip(planned)) : null;
+      if (turno && turnoIni === null && turno[1] > turno[0]) [turnoIni, turnoFin] = turno;
+      // ausencias planificadas (barra negra): completas si cubren todo el turno, si no parciales
+      let ausTotal = null, credito = 0, motivo = '';
+      tr.querySelectorAll('.progress-bar.time-absenteeism, .progress-bar.absenteeism, .progress-bar.leave').forEach(b => {
+        const t = tip(b);
+        const txt = t.split(/\n|9\d{6} -/)[0].replace(/^\s*\[[^\]]*\]\s*/, '').trim();
+        const iv = intervalo(t);
+        motivo = motivo || txt;
+        if (!iv || iv[1] <= iv[0] || !turno || turno[1] <= turno[0] || (iv[0] <= turno[0] && iv[1] >= turno[1])) ausTotal = txt || 'Ausencia';
+        else credito += iv[1] - iv[0];
+      });
+      let noLab = null;
+      if (vacaciones) noLab = 'vacaciones';
+      else if (ausTotal !== null) noLab = 'ausencia';
+      else if (!planned) noLab = 'festivo';
+      const laborable = !noLab;
       const tramos = [...tr.querySelectorAll('.progress-bar.time-checkin')]
         .filter(b => !/not-calculate/.test(b.className))
         .map(b => { const m = /(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2}|_+)/.exec(tip(b)); return m ? { ini: parseHora(m[1]), fin: /_/.test(m[2]) ? null : parseHora(m[2]) } : null; })
@@ -112,7 +127,7 @@
       const abierto = tramos.some(t => t.fin === null);
       const c3 = parseDur(tr.querySelector('.column_detail_employee_3')?.textContent);
       const c4 = parseDur(tr.querySelector('.column_detail_employee_4')?.textContent);
-      return { iso, dow, laborable, tramos, abierto, c3, c4 };
+      return { iso, dow, laborable, noLab, motivo: ausTotal || motivo, credito: laborable ? credito : 0, tramos, abierto, c3, c4 };
     });
 
     const CFG = {
@@ -131,7 +146,7 @@
 
     dias.forEach(d => {
       d.trabajado = 0;
-      if (!d.laborable) d.estado = (d.dow === 0 || d.dow === 6) ? 'finde' : 'festivo';
+      if (!d.laborable) d.estado = (d.dow === 0 || d.dow === 6) && d.noLab === 'festivo' ? 'finde' : d.noLab;
       else if (d.abierto) d.estado = d.iso === hoy ? 'encurso' : 'sincerrar';
       else if (d.c3 !== null || d.c4 !== null) { d.estado = 'hecho'; d.trabajado = (d.c3 || 0) + (d.c4 || 0); }
       else if (d.tramos.length) { d.estado = 'hecho'; d.trabajado = Math.min(CFG.maxDia, d.tramos.reduce((s, t) => s + clip(t.ini, t.fin), 0)); }
@@ -158,21 +173,26 @@
     P.style.fontSize = CFG.font + 'px';
     P.innerHTML = `
 <style>
-#atc-panel{position:fixed;top:70px;right:20px;z-index:99999;width:36em;max-width:96vw;max-height:90vh;overflow:auto;background:#fff;color:#222;
+#atc-panel{position:fixed;top:70px;right:20px;z-index:99999;width:38em;max-width:96vw;max-height:90vh;overflow:auto;background:#fff;color:#222;
  font-family:Segoe UI,Arial,sans-serif;line-height:1.4;border:1px solid #ccc;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 #atc-panel *{box-sizing:border-box}
 #atc-panel header{position:sticky;top:0;background:#ffcc00;color:#003;padding:.6em .9em;font-weight:600;display:flex;justify-content:space-between;align-items:center;cursor:move}
 #atc-panel header button,#atc-panel header a{border:0;background:none;font-size:1.2em;cursor:pointer;text-decoration:none;color:#003;margin-left:.3em}
 #atc-panel .b{padding:.8em .9em}
 #atc-panel table{width:100%;border-collapse:collapse;margin-bottom:.6em}
-#atc-panel td{padding:.2em .3em;border-bottom:1px solid #eee;white-space:nowrap}
-#atc-panel td.r{text-align:right;font-variant-numeric:tabular-nums}
+#atc-panel{overflow-x:hidden}
+#atc-panel table{table-layout:auto}
+#atc-panel td{padding:.2em .3em;border-bottom:1px solid #eee;white-space:nowrap;vertical-align:middle}
+#atc-panel td.r{text-align:right;font-variant-numeric:tabular-nums;white-space:normal}
+#atc-panel .tc{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.25em}
+#atc-panel .tc>span{white-space:nowrap}
+#atc-panel .now{border:1px solid #bbb;background:#fff;border-radius:4px;padding:0 .25em;cursor:pointer;line-height:1.3}
 #atc-panel input{width:7em;padding:.15em .3em;border:1px solid #bbb;border-radius:4px;font:inherit}
 #atc-panel select{font:inherit;padding:.1em;border:1px solid #bbb;border-radius:4px}
 #atc-panel input.sug{background:#f3f3f3;color:#666;font-style:italic}
 #atc-panel input[readonly]{background:#f3f3f3}
 #atc-panel .tag{font-size:.85em;padding:.05em .5em;border-radius:1em;background:#eee}
-#atc-panel .festivo{background:#fde2e2}#atc-panel .ultimo{background:#d8ecff}#atc-panel .encurso{background:#fff3c4}#atc-panel .pendiente{background:#eee}#atc-panel .hecho{background:#dff5e1}#atc-panel .sincerrar,#atc-panel .sinfichar{background:#f9c}
+#atc-panel .festivo{background:#fde2e2}#atc-panel .vacaciones{background:#e0f2f1}#atc-panel .ausencia{background:#333;color:#fff}#atc-panel .ultimo{background:#d8ecff}#atc-panel .encurso{background:#fff3c4}#atc-panel .pendiente{background:#eee}#atc-panel .hecho{background:#dff5e1}#atc-panel .sincerrar,#atc-panel .sinfichar{background:#f9c}
 #atc-panel tr.ult td:first-child{font-weight:700}
 #atc-panel .res{margin:.6em 0;padding:.6em;border-radius:6px;background:#f4f7fb}
 #atc-panel .big{font-size:1.5em;font-weight:700}
@@ -250,12 +270,13 @@
     })();
 
     // ---------- filas ----------
-    const ETQ = { hecho: 'hecho', festivo: 'festivo', sincerrar: 'sin cerrar', sinfichar: 'sin fichar', pendiente: 'previsto', encurso: 'en curso', ultimo: 'último día' };
+    const ETQ = { hecho: 'hecho', festivo: 'festivo', vacaciones: 'vacaciones', ausencia: 'ausencia', sincerrar: 'sin cerrar', sinfichar: 'sin fichar', pendiente: 'previsto', encurso: 'en curso', ultimo: 'último día' };
     const T = $('atc-t');
     dias.filter(d => d.estado !== 'finde').forEach(d => {
       const tr = document.createElement('tr');
       if (d === ultimo) tr.className = 'ult';
-      const nombre = `${DIAS[d.dow]} ${d.iso.slice(8)}${d.estado === 'encurso' ? ' (hoy)' : ''}`;
+      const nombre = `${DIAS[d.dow]} ${d.iso.slice(8)}${d.estado === 'encurso' ? ' (hoy)' : ''}`
+        + (d.credito ? ` <span class="tag ausencia" title="${(d.motivo || 'Ausencia parcial').replace(/"/g, '&quot;')}: se suma como tiempo computado">+${hm(d.credito)} aus.</span>` : '');
       if (restantes.includes(d)) {
         const p = plan.d[d.dow] || {};
         const inVal = d.estado === 'encurso' ? hora(d.entrada) : (p.in || hora(CFG.flexIni));
@@ -266,17 +287,19 @@
           : `<span class="tag ${d.estado}">${ETQ[d.estado]}</span>`;
         tr.innerHTML = `<td>${nombre}</td>
           <td>${col2}</td>
-          <td class="r"><input type="time" class="atc-pin" data-iso="${d.iso}" value="${inVal}" ${d.estado === 'encurso' ? 'readonly title="Entrada fichada"' : ''}> →
-            <input type="time" class="atc-pout" data-iso="${d.iso}" value="${outVal}">
-            ${d.estado === 'encurso' ? `<button class="mini atc-now" data-iso="${d.iso}" title="Salir ahora">ahora</button>` : ''}
-            = <span class="dur" id="atc-d-${d.iso}"></span></td>`;
+          <td class="r"><div class="tc">
+            <span><input type="time" class="atc-pin" data-iso="${d.iso}" value="${inVal}" ${d.estado === 'encurso' ? 'readonly title="Entrada fichada"' : ''}> →
+            <input type="time" class="atc-pout" data-iso="${d.iso}" value="${outVal}"></span>
+            ${d.estado === 'encurso' ? `<button class="now atc-now" data-iso="${d.iso}" title="Salir ahora">⏱</button>` : ''}
+            <span>= <span class="dur" id="atc-d-${d.iso}"></span></span></div></td>`;
         T.appendChild(tr);
         if (FLEX) tr.querySelector('.atc-mode').value = d.modo;
       } else {
         const esUlt = d === ultimo && d.estado !== 'hecho';
         const cls = esUlt ? 'ultimo' : d.estado;
-        const val = d.estado === 'hecho' ? hm(d.trabajado) : (d.estado === 'festivo' || esUlt ? '—' : '0:00');
-        tr.innerHTML = `<td>${nombre}</td><td><span class="tag ${cls}">${ETQ[cls]}</span></td><td class="r"><span class="dur">${val}</span></td>`;
+        const val = d.estado === 'hecho' ? hm(d.trabajado) : (!d.laborable || esUlt ? '—' : '0:00');
+        const tt = d.estado === 'ausencia' && d.motivo ? ` title="${d.motivo.replace(/"/g, '&quot;')}"` : '';
+        tr.innerHTML = `<td>${nombre}</td><td><span class="tag ${cls}"${tt}>${ETQ[cls]}</span></td><td class="r"><span class="dur">${val}</span></td>`;
         T.appendChild(tr);
       }
     });
@@ -295,6 +318,7 @@
       dias.forEach(d => {
         if (!d.laborable) return;
         if (d.estado === 'hecho') hecho += d.trabajado;
+        hecho += d.credito; // ausencia parcial: cuenta como tiempo computado
         if (d.estado === 'sincerrar' || d.estado === 'sinfichar') avisos.push(`${DIAS[d.dow]} ${d.iso.slice(8)}: ${ETQ[d.estado]} (cuento 0 h)`);
       });
 
@@ -324,7 +348,7 @@
         d.malo = i === null || o === null || i > CFG.oblIni || o < CFG.oblFin;
       });
       // jornada normal
-      restantes.filter(d => d.modo === 'jornada').forEach(d => { d.plan = Math.max(d.min, Math.min(d.max, CFG.horasDia)); });
+      restantes.filter(d => d.modo === 'jornada').forEach(d => { d.plan = Math.max(d.min, Math.min(d.max, CFG.horasDia - d.credito)); });
       // reparto
       const rep = restantes.filter(d => d.modo === 'reparte');
       const asignado = hecho + restantes.filter(d => d.modo !== 'reparte').reduce((s, d) => s + d.plan, 0);
