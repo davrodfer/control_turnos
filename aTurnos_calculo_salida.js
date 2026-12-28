@@ -1,6 +1,6 @@
 /*
  * aTurnos – Planificador semanal y cálculo de salida del último día
- * Página: Registro de jornada > Detalle Diario (correos.aturnos.com/puntos_detalle_trabajador)
+ * Página: Registro de jornada > Detalle Diario de aTurnos (la URL se aprende al abrir el panel allí)
  *
  * Reglas (configurables con ⚙):
  *  - Jornada diaria = horas semanales / 5 (por defecto 40 h -> 8 h/día).
@@ -22,10 +22,12 @@
 
   // ---------- versión ----------
   // Al publicar una versión nueva, incrementa este número y el del fichero "version" del repositorio.
-  const VERSION = 74;
-  const BASE = 'https://davrodfer.github.io/control_turnos/';
-  const URL_VERSION = BASE + 'version';
-  const URL_INSTALAR = BASE + 'instalar_marcador.html';
+  const VERSION = 75;
+  // única URL fija: la de instalación; el fichero de versión está a su lado
+  const URL_INSTALAR = 'https://davrodfer.github.io/control_turnos/instalar_marcador.html';
+  const URL_VERSION = new URL('version', URL_INSTALAR).href;
+  const USTORE = 'atc-url'; // última URL de Detalle Diario validada (donde se encontró la tabla)
+  const SEL_FILAS = 'tr.item-user[id^="row-"]';
   // se consulta una vez por carga de página; si falla (red, proxy, CSP) no se muestra nada
   const versionPublicada = (() => {
     try {
@@ -92,7 +94,8 @@
     const plan = loadPlan();
 
     // ---------- lectura de la tabla ----------
-    const rows = [...document.querySelectorAll('tr.item-user[id^="row-"]')];
+    const rows = [...document.querySelectorAll(SEL_FILAS)];
+    if (rows.length) ls.set(USTORE, { url: location.origin + location.pathname, fecha: hoyISO() });
     if (!rows.length) { alert('aTurnos: no encuentro la tabla de "Detalle Diario". Abre Registro de jornada > Detalle Diario y vuelve a ejecutarlo.'); return; }
 
     let turnoIni = null, turnoFin = null;
@@ -491,5 +494,37 @@
     $('atc-delplan').onclick = () => { resetPlan(); main(); };
   }
 
-  main();
+  // ---------- arranque: comprueba que estamos en Detalle Diario ----------
+  function aviso(texto) {
+    document.getElementById('atc-toast')?.remove();
+    const t = document.createElement('div');
+    t.id = 'atc-toast';
+    t.textContent = texto;
+    t.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#ffcc00;color:#003;'
+      + 'font:600 15px Segoe UI,Arial,sans-serif;padding:12px 20px;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.3);max-width:90vw;text-align:center';
+    (document.body || document.documentElement).appendChild(t);
+    return t;
+  }
+  // URL validada guardada en este navegador (solo legible desde el mismo dominio)
+  const guardada = (() => {
+    const g = ls.get(USTORE);
+    try { const u = new URL(g && g.url); return /^https?:$/.test(u.protocol) ? u : null; } catch (e) { return null; }
+  })();
+  const enDetalle = !!guardada && location.origin === guardada.origin && location.pathname.replace(/\/$/, '') === guardada.pathname.replace(/\/$/, '');
+  if (document.querySelector(SEL_FILAS)) {
+    main();
+  } else if (!guardada) {
+    main(); // sin URL validada: aviso de tabla no encontrada, como siempre
+  } else if (!enDetalle) {
+    aviso('⏱ Te llevo a Detalle Diario… Cuando cargue, pulsa de nuevo el marcador.');
+    setTimeout(() => { location.href = guardada.href; }, 1500);
+  } else {
+    // en la página validada pero la tabla aún no está: espera hasta 10 s
+    const t = aviso('⏱ Esperando a que cargue la tabla de fichajes…');
+    let n = 0;
+    const iv = setInterval(() => {
+      if (document.querySelector(SEL_FILAS)) { clearInterval(iv); t.remove(); main(); }
+      else if (++n >= 20) { clearInterval(iv); t.remove(); main(); }
+    }, 500);
+  }
 })();
