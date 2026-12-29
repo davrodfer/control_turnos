@@ -14,7 +14,9 @@
  *  - Viernes: pones entrada/salida de los días previos y el último día se calcula.
  *  - Flexible: cada día pendiente es Fijo (tus horas), Jornada (jornada normal) o Reparte (absorbe excedente/déficit).
  * Se guarda en localStorage: configuración ("atc-config") y plan por día de la semana ("atc-plan").
- * Solo lee la página y consulta el número de versión publicado; no envía nada ni modifica fichajes.
+ * Solo lee la página; no modifica fichajes. Consulta el número de versión publicado y, salvo que se
+ * desactive en ⚙, envía una estadística anónima de uso (versión y modo; nunca datos de fichaje ni la URL)
+ * al contador indicado en config.json, junto al instalador.
  * Instalación y actualizaciones: https://davrodfer.github.io/control_turnos/instalar_marcador.html
  */
 (function () {
@@ -22,10 +24,11 @@
 
   // ---------- versión ----------
   // Al publicar una versión nueva, incrementa este número y el del fichero "version" del repositorio.
-  const VERSION = 75;
+  const VERSION = 76;
   // única URL fija: la de instalación; el fichero de versión está a su lado
   const URL_INSTALAR = 'https://davrodfer.github.io/control_turnos/instalar_marcador.html';
   const URL_VERSION = new URL('version', URL_INSTALAR).href;
+  const URL_CONFIG = new URL('config.json', URL_INSTALAR).href; // { "goatcounter": "https://…/count" }
   const USTORE = 'atc-url'; // última URL de Detalle Diario validada (donde se encontró la tabla)
   const SEL_FILAS = 'tr.item-user[id^="row-"]';
   // se consulta una vez por carga de página; si falla (red, proxy, CSP) no se muestra nada
@@ -40,7 +43,35 @@
 
   // ---------- almacenamiento ----------
   const STORE = 'atc-config', PSTORE = 'atc-plan';
-  const DEF = { horasSemana: 40 * 60, maxDia: 9 * 60, flexIni: 7 * 60 + 30, flexFin: 20 * 60 + 30, oblIni: null, oblFin: null, font: 13, modo: 'viernes' };
+  const DEF = { horasSemana: 40 * 60, maxDia: 9 * 60, flexIni: 7 * 60 + 30, flexFin: 20 * 60 + 30, oblIni: null, oblFin: null, font: 13, modo: 'viernes', stats: true };
+
+  // ---------- estadística anónima de uso ----------
+  // Un evento por carga de página: "panel-v<versión>-<modo>". Sin cookies, sin identificadores,
+  // sin referrer y sin datos de la página. Si config.json no existe o falla, no se envía nada.
+  let usoEnviado = false;
+  function registraUso(modo) {
+    if (usoEnviado) return;
+    usoEnviado = true;
+    try {
+      fetch(URL_CONFIG + '?t=' + Date.now(), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(c => {
+          if (!c || typeof c.goatcounter !== 'string') return;
+          const u = new URL(c.goatcounter);
+          if (u.protocol !== 'https:') return;
+          const q = u.searchParams;
+          q.set('p', `panel-v${VERSION}-${modo}`);
+          q.set('t', `Panel abierto · v${VERSION} · modo ${modo}`);
+          q.set('e', 'true');
+          q.set('r', '');
+          q.set('rnd', Math.random().toString(36).slice(2));
+          const img = new Image();
+          img.referrerPolicy = 'no-referrer';
+          img.src = u.href;
+        })
+        .catch(() => {});
+    } catch (e) { /* nada */ }
+  }
   let memCfg = null, memPlan = null;
   const ls = {
     get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
@@ -223,6 +254,7 @@
   <div class="row"><span>Máximo computable por día (h)</span><input type="number" id="atc-md" min="1" max="13" step="0.25" value="${+(CFG.maxDia / 60).toFixed(2)}"></div>
   <div class="row"><span>Tramo obligatorio</span><span><input type="time" id="atc-oi" value="${hora(CFG.oblIni)}"> – <input type="time" id="atc-of" value="${hora(CFG.oblFin)}"></span></div>
   <div class="row"><span>Franja horaria (cuenta)</span><span><input type="time" id="atc-fi" value="${hora(CFG.flexIni)}"> – <input type="time" id="atc-ff" value="${hora(CFG.flexFin)}"></span></div>
+  <div class="row"><label for="atc-st">Enviar estadística anónima de uso <span class="muted">(versión y modo, nada más)</span></label><input type="checkbox" id="atc-st" style="width:auto" ${user.stats !== false ? 'checked' : ''}></div>
   <div class="row"><span>Tamaño de letra (px)</span><input type="number" id="atc-fs" min="10" max="24" step="1" value="${CFG.font}"></div>
   <div class="row"><span class="muted" id="atc-cfgmsg">Se guarda en este navegador.</span><span><button id="atc-reset" class="btn2">Restablecer</button> <button id="atc-save" class="btn1">Guardar</button></span></div>
   <div class="row"><span class="muted">Plan de entradas/salidas guardado por día de la semana</span><button id="atc-delplan" class="btn2">Borrar plan</button></div>
@@ -249,6 +281,7 @@
   <div class="muted">Obligatorio ${hora(CFG.oblIni)}–${hora(CFG.oblFin)} · franja ${hora(CFG.flexIni)}–${hora(CFG.flexFin)} · máx. ${hm(CFG.maxDia)}/día · jornada ${hm(CFG.horasSemana)} sem.</div>
 </div>`;
     document.body.appendChild(P);
+    if (user.stats !== false) registraUso(CFG.modo);
     const $ = id => P.querySelector('#' + id);
     $('atc-x').onclick = () => P.remove();
     versionPublicada.then(v => {
@@ -476,6 +509,7 @@
         flexIni: parseHora($('atc-fi').value), flexFin: parseHora($('atc-ff').value),
         font: Math.round(num('atc-fs')),
         modo: $('atc-mo').value,
+        stats: $('atc-st').checked,
       };
       const msg = [];
       if (!(c.horasSemana > 0 && c.horasSemana <= 3600)) msg.push('horas semanales');
