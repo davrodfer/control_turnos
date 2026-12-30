@@ -24,7 +24,7 @@
 
   // ---------- versión ----------
   // Al publicar una versión nueva, incrementa este número y el del fichero "version" del repositorio.
-  const VERSION = 76;
+  const VERSION = 77;
   // única URL fija: la de instalación; el fichero de versión está a su lado
   const URL_INSTALAR = 'https://davrodfer.github.io/control_turnos/instalar_marcador.html';
   const URL_VERSION = new URL('version', URL_INSTALAR).href;
@@ -267,6 +267,7 @@
   <div class="row"><span>${FLEX ? 'Hecho + planificado' : `Hecho + previsto antes del ${UL}`}</span><b id="atc-tot"></b></div>
   <div class="row"><span>${FLEX ? 'Saldo al final de la semana' : 'Saldo a favor acumulado'}</span><b id="atc-saldo"></b></div>
   <div class="row"><span>Necesitas el ${UL}</span><b id="atc-need"></b></div>
+  <div class="row"><span title="Total de la semana (hecho + previsto) por encima del objetivo semanal">Horas extra:</span><b id="atc-extra"></b></div>
   <h4>${FLEX ? `Cálculo rápido del ${UL} <span class="muted">(con el resto de días como arriba)</span>` : `Último día: ${UL}`}</h4>
   <div class="res">
     <div class="row"><span>Si entro a las</span><input type="time" id="atc-in"></div>
@@ -434,6 +435,7 @@
 
       // A) entro a X -> salgo a
       const w1 = [...avisos];
+      let ultimoPrevisto = null; // horas que haría el último día según el cálculo rápido
       let e = val($('atc-in'));
       if (e !== null) {
         if (e < CFG.flexIni) { w1.push(`Antes de las ${hora(CFG.flexIni)} no cuenta; calculo desde las ${hora(CFG.flexIni)}.`); e = CFG.flexIni; }
@@ -443,7 +445,18 @@
         if (out > CFG.flexFin) { w1.push(`Pasaría de las ${hora(CFG.flexFin)}, fin de la franja.`); out = CFG.flexFin; }
         if (e + need < CFG.oblFin) w1.push(`Te sobra tiempo, pero tienes que quedarte hasta las ${hora(CFG.oblFin)}.`);
         $('atc-out').textContent = hora(out);
+        ultimoPrevisto = Math.min(CFG.maxDia, ultimo.estado === 'encurso'
+          ? ultimo.tramos.reduce((s, t) => s + clip(t.ini, t.fin ?? out), 0) : clip(e, out));
       }
+      // horas extra: exceso del total semanal (hecho + previsto) sobre el objetivo
+      let totalSemana;
+      if (FLEX) totalSemana = hecho + restantes.reduce((s, d) => s + d.plan, 0);
+      else if (ultimo.estado === 'hecho') totalSemana = otros + ultimo.trabajado;
+      else totalSemana = otros + (ultimoPrevisto ?? Math.max(0, need));
+      const extra = Math.max(0, totalSemana - objetivo);
+      const xEl = $('atc-extra');
+      xEl.textContent = hm(extra);
+      xEl.className = extra > 0 ? 'plus' : '';
       $('atc-w1').innerHTML = w1.join('<br>');
 
       // B) quiero salir a X -> entro a
