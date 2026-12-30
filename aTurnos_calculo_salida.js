@@ -24,11 +24,11 @@
 
   // ---------- versión ----------
   // Al publicar una versión nueva, incrementa este número y el del fichero "version" del repositorio.
-  const VERSION = 77;
+  const VERSION = 78;
   // única URL fija: la de instalación; el fichero de versión está a su lado
   const URL_INSTALAR = 'https://davrodfer.github.io/control_turnos/instalar_marcador.html';
   const URL_VERSION = new URL('version', URL_INSTALAR).href;
-  const URL_CONFIG = new URL('config.json', URL_INSTALAR).href; // { "goatcounter": "https://…/count" }
+  const URL_CONFIG = new URL('config.json', URL_INSTALAR).href; // { "goatcounter": "https://…/count", "estadisticas": "https://…/" }
   const USTORE = 'atc-url'; // última URL de Detalle Diario validada (donde se encontró la tabla)
   const SEL_FILAS = 'tr.item-user[id^="row-"]';
   // se consulta una vez por carga de página; si falla (red, proxy, CSP) no se muestra nada
@@ -48,29 +48,31 @@
   // ---------- estadística anónima de uso ----------
   // Un evento por carga de página: "panel-v<versión>-<modo>". Sin cookies, sin identificadores,
   // sin referrer y sin datos de la página. Si config.json no existe o falla, no se envía nada.
+  let configRemota = null;
+  const cargaConfig = () => configRemota || (configRemota = (() => {
+    try {
+      return fetch(URL_CONFIG + '?t=' + Date.now(), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+        .then(r => (r.ok ? r.json() : null)).catch(() => null);
+    } catch (e) { return Promise.resolve(null); }
+  })());
+  const urlHttps = v => { try { const u = new URL(v); return u.protocol === 'https:' ? u : null; } catch (e) { return null; } };
   let usoEnviado = false;
   function registraUso(modo) {
     if (usoEnviado) return;
     usoEnviado = true;
-    try {
-      fetch(URL_CONFIG + '?t=' + Date.now(), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
-        .then(r => (r.ok ? r.json() : null))
-        .then(c => {
-          if (!c || typeof c.goatcounter !== 'string') return;
-          const u = new URL(c.goatcounter);
-          if (u.protocol !== 'https:') return;
-          const q = u.searchParams;
-          q.set('p', `panel-v${VERSION}-${modo}`);
-          q.set('t', `Panel abierto · v${VERSION} · modo ${modo}`);
-          q.set('e', 'true');
-          q.set('r', '');
-          q.set('rnd', Math.random().toString(36).slice(2));
-          const img = new Image();
-          img.referrerPolicy = 'no-referrer';
-          img.src = u.href;
-        })
-        .catch(() => {});
-    } catch (e) { /* nada */ }
+    cargaConfig().then(c => {
+      const u = c && urlHttps(c.goatcounter);
+      if (!u) return;
+      const q = u.searchParams;
+      q.set('p', `panel-v${VERSION}-${modo}`);
+      q.set('t', `Panel abierto · v${VERSION} · modo ${modo}`);
+      q.set('e', 'true');
+      q.set('r', '');
+      q.set('rnd', Math.random().toString(36).slice(2));
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = u.href;
+    }).catch(() => {});
   }
   let memCfg = null, memPlan = null;
   const ls = {
@@ -254,7 +256,7 @@
   <div class="row"><span>Máximo computable por día (h)</span><input type="number" id="atc-md" min="1" max="13" step="0.25" value="${+(CFG.maxDia / 60).toFixed(2)}"></div>
   <div class="row"><span>Tramo obligatorio</span><span><input type="time" id="atc-oi" value="${hora(CFG.oblIni)}"> – <input type="time" id="atc-of" value="${hora(CFG.oblFin)}"></span></div>
   <div class="row"><span>Franja horaria (cuenta)</span><span><input type="time" id="atc-fi" value="${hora(CFG.flexIni)}"> – <input type="time" id="atc-ff" value="${hora(CFG.flexFin)}"></span></div>
-  <div class="row"><label for="atc-st">Enviar estadística anónima de uso <span class="muted">(versión y modo, nada más)</span></label><input type="checkbox" id="atc-st" style="width:auto" ${user.stats !== false ? 'checked' : ''}></div>
+  <div class="row"><label for="atc-st">Enviar estadística anónima de uso <span class="muted">(versión y modo, nada más)</span></label><span><a id="atc-verstats" target="_blank" rel="noopener noreferrer" style="display:none;margin-right:.6em" title="Estadísticas públicas de uso">📊 ver</a><input type="checkbox" id="atc-st" style="width:auto" ${user.stats !== false ? 'checked' : ''}></span></div>
   <div class="row"><span>Tamaño de letra (px)</span><input type="number" id="atc-fs" min="10" max="24" step="1" value="${CFG.font}"></div>
   <div class="row"><span class="muted" id="atc-cfgmsg">Se guarda en este navegador.</span><span><button id="atc-reset" class="btn2">Restablecer</button> <button id="atc-save" class="btn1">Guardar</button></span></div>
   <div class="row"><span class="muted">Plan de entradas/salidas guardado por día de la semana</span><button id="atc-delplan" class="btn2">Borrar plan</button></div>
@@ -283,6 +285,12 @@
 </div>`;
     document.body.appendChild(P);
     if (user.stats !== false) registraUso(CFG.modo);
+    // enlace a las estadísticas públicas (URL en config.json)
+    cargaConfig().then(c => {
+      const u = c && urlHttps(c.estadisticas);
+      const a = P.querySelector('#atc-verstats');
+      if (u && a) { a.href = u.href; a.style.display = 'inline'; }
+    });
     const $ = id => P.querySelector('#' + id);
     $('atc-x').onclick = () => P.remove();
     versionPublicada.then(v => {
@@ -290,6 +298,7 @@
       const info = $('atc-verinfo');
       if (v === null) { info.textContent = 'no se pudo comprobar actualizaciones'; return; }
       if (v === VERSION) { info.textContent = 'al día ✓'; return; }
+      if (v < VERSION) { info.textContent = `publicada la ${v} (esta es más nueva)`; return; }
       const a = $('atc-upd');
       a.textContent = '⬆ v' + v;
       a.title = `Hay una versión nueva (${v}); tienes la ${VERSION}. Pulsa para abrir la página de instalación y vuelve a arrastrar el marcador.`;
